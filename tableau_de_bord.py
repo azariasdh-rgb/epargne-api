@@ -25,7 +25,7 @@ from decimal import Decimal
 
 import constantes as C
 from routeur import action, succes
-from domaines.configuration import agregateur_actif, est_mode_test, param
+from configuration import agregateur_actif, est_mode_test, param
 
 
 def _f(v):

@@ -19,10 +19,10 @@ import routeur
 from routeur import ROUTES, Metier, succes, echec
 
 # L'import enregistre les actions. Ajouter un domaine = ajouter une ligne.
-import domaines.comptes  # noqa: F401
-import domaines.argent  # noqa: F401
-import domaines.configuration  # noqa: F401
-import domaines.tableau_de_bord  # noqa: F401
+import comptes  # noqa: F401
+import argent  # noqa: F401
+import configuration  # noqa: F401
+import tableau_de_bord  # noqa: F401
 
 journal = logging.getLogger("epargne")
 logging.basicConfig(level=logging.INFO,
