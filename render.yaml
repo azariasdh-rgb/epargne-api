@@ -1,0 +1,25 @@
+# Déploiement Render — sans carte bancaire.
+#
+# 1. Pousser ce dossier sur un dépôt GitHub
+# 2. render.com → New → Blueprint → choisir le dépôt
+# 3. Renseigner DATABASE_URL dans le tableau de bord (jamais dans ce fichier)
+#
+# `sync: false` signifie : la valeur se saisit dans l'interface, pas ici.
+# C'est ce qui évite d'écrire un mot de passe dans un dépôt.
+
+services:
+  - type: web
+    name: epargne-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /sante
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ORIGINES_AUTORISEES
+        value: https://epargne-pour-tous.netlify.app
+      - key: PYTHONUNBUFFERED
+        value: "1"
