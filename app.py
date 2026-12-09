@@ -22,6 +22,7 @@ from routeur import ROUTES, Metier, succes, echec
 import comptes  # noqa: F401
 import argent  # noqa: F401
 import configuration  # noqa: F401
+import paiements  # noqa: F401
 import tableau_de_bord  # noqa: F401
 
 journal = logging.getLogger("epargne")
@@ -59,6 +60,52 @@ def creer_app():
     @app.get("/sante")
     def sante():
         return jsonify({"ok": True, "api": routeur.API, "version": routeur.VERSION})
+
+    # ------------------------------------------------------ webhook FedaPay ---
+    # FedaPay teste l'adresse par un GET avant de l'accepter : il faut répondre
+    # 200 sans toucher la base. La vraie notification arrive en POST.
+    @app.route("/webhook/fedapay", methods=["GET", "HEAD"])
+    def webhook_fedapay_verification():
+        return ("OK", 200, {"Content-Type": "text/plain; charset=utf-8"})
+
+    @app.post("/webhook/fedapay")
+    def webhook_fedapay():
+        brut = request.get_data(as_text=True) or ""
+        entete = request.headers.get("X-FEDAPAY-SIGNATURE", "")
+
+        try:
+            conn = db.connecter()
+        except Exception:
+            journal.exception("webhook fedapay : base injoignable")
+            # 503 : FedaPay réessaiera, rien n'est perdu.
+            return jsonify({"ok": False, "statut": "BASE_INDISPONIBLE"}), 503
+
+        try:
+            base = db.Base(conn)
+            try:
+                signature_ok = paiements.signature_valide(base, brut, entete)
+            except Exception:
+                journal.exception("webhook fedapay : vérification de signature")
+                signature_ok = False
+
+            resultat = paiements.traiter_webhook(base, brut, signature_ok)
+
+            # Le contenu du webhook ne sert qu'à retrouver la transaction : le
+            # crédit repose sur un appel serveur à FedaPay. Une transaction
+            # inconnue peut simplement être un commit non encore visible.
+            if resultat.get("statut") == "TX_INTROUVABLE":
+                return jsonify(resultat), 404
+            if resultat.get("statut") == "STATUT_INDISPONIBLE":
+                return jsonify(resultat), 502
+            return jsonify(resultat), 200
+
+        except Exception:
+            conn.rollback()
+            journal.exception("webhook fedapay")
+            return jsonify({"ok": False, "statut": "ERREUR_INTERNE"}), 500
+
+        finally:
+            conn.close()
 
     @app.post("/api")
     def api():

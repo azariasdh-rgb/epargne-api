@@ -35,7 +35,10 @@ def _montant(valeur, plafond):
 
 
 def _cle(d):
-    cle = str((d or {}).get("cle_idempotence") or "").strip()
+    # Le site envoie `idempotency_key` (nom historique du .gs) ; on accepte
+    # aussi `cle_idempotence` pour les appels internes.
+    cle = str((d or {}).get("idempotency_key")
+              or (d or {}).get("cle_idempotence") or "").strip()
     if len(cle) < 8:
         raise Metier("CLE_MANQUANTE",
                      "Clé d'idempotence obligatoire (8 caractères minimum) : "
@@ -98,38 +101,12 @@ def _nouvelle_operation(base, reference, type_, sens, montant, membre_id, libell
 
 # ------------------------------------------------------------------ dépôt ---
 
-@action("initier_depot")
-def initier_depot(base, d, session, jeton):
-    """Crée une intention de dépôt. NE CRÉDITE RIEN."""
-    montant = _montant((d or {}).get("montant"), PLAFOND_DEPOT)
-    cle = _cle(d)
-    agregateur = str((d or {}).get("agregateur") or "FEDAPAY").upper()
-
-    deja = _deja_faite(base, cle)
-    if deja:
-        return succes({
-            "reference": deja["reference"],
-            "statut": deja["statut"],
-            "montant": float(deja["montant"]),
-            "rejoue": True,
-        }, "Opération déjà enregistrée.")
-
-    reference = "DEP-" + cle[:24]
-    op = _nouvelle_operation(base, reference, "depot", "ENTREE", montant,
-                             session["membre_id"], "Dépôt " + agregateur)
-    base.executer("INSERT INTO cles_idempotence (cle, operation_id) VALUES (%s, %s)",
-                  (cle, op))
-    base.executer("UPDATE operations SET agregateur = %s WHERE operation_id = %s",
-                  (agregateur, op))
-    base.conn.commit()
-
-    return succes({
-        "reference": reference,
-        "statut": "EN_ATTENTE",
-        "montant": float(montant),
-        "agregateur": agregateur,
-        "rejoue": False,
-    }, "Dépôt initié. Le solde ne sera crédité qu'après confirmation.")
+# `initier_depot` n'est PLUS ici : une intention de dépôt sans guichet de
+# paiement ne servait à rien et laissait le membre devant un écran vide.
+# L'action est désormais portée par `paiements.py`, qui ouvre réellement le
+# guichet FedaPay et respecte le contrat du site (tx_id, mode_paiement,
+# payment_url). Ce module conserve la partie comptable, appelée APRÈS
+# confirmation du prestataire.
 
 
 def finaliser_depot(base, reference, montant_recu, commission=Decimal("0")):

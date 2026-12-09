@@ -36,50 +36,28 @@ def solde_plateforme(dsn, nature):
 
 
 # --------------------------------------------------------------- dépôt ---
-
-def test_depot_initie_ne_credite_pas(connecte, dsn):
-    cli, jeton = connecte
-    avant = solde(dsn)
-    _, r = appel(cli, "initier_depot", {"montant": 5000, "cle_idempotence": "dep-cle-0001"}, jeton)
-    assert r["ok"] is True
-    assert r["data"]["statut"] == "EN_ATTENTE"
-    assert solde(dsn) == avant, "un dépôt initié ne doit pas créditer"
+# L'ouverture du guichet (initier_depot) est testée dans test_paiements.py :
+# elle appelle un prestataire, donc elle a besoin d'un faux HTTP. Ici on
+# n'exerce que la partie comptable, qui crédite APRÈS confirmation.
 
 
-def test_depot_rejoue_ne_cree_quune_operation(connecte, dsn):
-    cli, jeton = connecte
-    _, a = appel(cli, "initier_depot", {"montant": 5000, "cle_idempotence": "dep-cle-0002"}, jeton)
-    _, b = appel(cli, "initier_depot", {"montant": 5000, "cle_idempotence": "dep-cle-0002"}, jeton)
-    assert a["data"]["reference"] == b["data"]["reference"]
-    assert b["data"]["rejoue"] is True
+def depot_en_attente(dsn, reference, montant, commission=0):
+    """Introduit une intention de dépôt comme le ferait initier_depot."""
     with psycopg.connect(dsn) as cn:
-        n = cn.execute("SELECT count(*) FROM operations WHERE reference=%s",
-                       (a["data"]["reference"],)).fetchone()[0]
-    assert n == 1
-
-
-def test_cle_idempotence_obligatoire(connecte):
-    cli, jeton = connecte
-    _, r = appel(cli, "initier_depot", {"montant": 5000}, jeton)
-    assert r["ok"] is False
-    assert r["error"]["code"] == "CLE_MANQUANTE"
-
-
-def test_montant_invalide(connecte):
-    cli, jeton = connecte
-    for mauvais in (0, -100, "abc", None):
-        _, r = appel(cli, "initier_depot",
-                     {"montant": mauvais, "cle_idempotence": "dep-cle-0003"}, jeton)
-        assert r["ok"] is False
-        assert r["error"]["code"] == "MONTANT_INVALIDE"
+        mid = cn.execute("SELECT membre_id FROM membres WHERE ancien_user_id='U-TEST'").fetchone()[0]
+        cn.execute(
+            "INSERT INTO operations (reference, ancien_tx_id, type, sens, statut, "
+            "montant, commission, membre_id, agregateur) "
+            "VALUES (%s, %s, 'depot', 'ENTREE', 'EN_ATTENTE', %s, %s, %s, 'FEDAPAY')",
+            (reference, "TX-" + reference, montant, commission, mid))
+        cn.commit()
+    return reference
 
 
 def test_finalisation_credite_le_net(connecte, dsn):
     import argent
-    cli, jeton = connecte
     avant = solde(dsn)
-    _, r = appel(cli, "initier_depot", {"montant": 10000, "cle_idempotence": "dep-cle-0004"}, jeton)
-    ref = r["data"]["reference"]
+    ref = depot_en_attente(dsn, "DEP-TEST-0001", 10000, 500)
 
     with db.connecter() as cn:
         argent.finaliser_depot(db.Base(cn), ref, 10000, 500)
@@ -92,9 +70,7 @@ def test_finalisation_credite_le_net(connecte, dsn):
 
 def test_finalisation_deux_fois_ne_credite_quune(connecte, dsn):
     import argent
-    cli, jeton = connecte
-    _, r = appel(cli, "initier_depot", {"montant": 7000, "cle_idempotence": "dep-cle-0005"}, jeton)
-    ref = r["data"]["reference"]
+    ref = depot_en_attente(dsn, "DEP-TEST-0002", 7000, 0)
 
     with db.connecter() as cn:
         base = db.Base(cn)

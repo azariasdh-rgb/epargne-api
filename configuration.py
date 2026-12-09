@@ -11,6 +11,8 @@ Les valeurs viennent de trois sources, dans cet ordre :
 """
 
 import constantes as C
+import os
+
 from routeur import action, succes
 
 VRAIS = {"TRUE", "1", "OUI", "VRAI", "YES", "ON"}
@@ -58,8 +60,26 @@ def agregateur_actif(base):
 
 
 def est_mode_test(base):
-    defaut = "true" if C.MODE_TEST_DEFAUT else "false"
-    return str(reglage(base, "MODE_TEST", defaut)).strip() == "true"
+    """TEST ou PRODUCTION — trois sources, dans cet ordre.
+
+    1. une ligne MODE_TEST explicite dans `parametres` (le cas historique) ;
+    2. la variable d'environnement MODE_TEST (Render) ;
+    3. la constante du .gs.
+
+    Sans l'étape 2, un service déployé sans ligne MODE_TEST restait en bac à
+    sable : il utilisait la clé de TEST et refusait l'argent réel, sans que rien
+    ne le signale. C'est exactement le genre de panne silencieuse qu'on veut
+    rendre impossible.
+    """
+    ligne = base.un("SELECT valeur FROM parametres WHERE cle = %s", ("MODE_TEST",))
+    if ligne and ligne["valeur"] not in (None, ""):
+        return _est_vrai(ligne["valeur"])
+
+    env = os.environ.get("MODE_TEST")
+    if env not in (None, "") and str(env).strip():
+        return str(env).strip().lower() in ("true", "1", "oui", "yes", "on")
+
+    return C.MODE_TEST_DEFAUT
 
 
 def agregateur_redondance(base):

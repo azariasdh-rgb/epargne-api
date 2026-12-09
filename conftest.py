@@ -5,9 +5,29 @@ import sys
 import psycopg
 import pytest
 
-RACINE = pathlib.Path(__file__).resolve().parents[1]          # backend/
-PROJET = RACINE.parent                                        # racine du dépôt
+RACINE = pathlib.Path(__file__).resolve().parent            # ce dossier
 sys.path.insert(0, str(RACINE))
+
+
+def _schema_sql():
+    """Trouve backend_postgres/schema.sql, quelle que soit l'arborescence.
+
+    Le paquet déployé est plat (conftest.py à la racine) alors que le dépôt
+    d'origine avait backend/tests/conftest.py : un chemin fixe se trompait
+    d'un niveau et tous les tests échouaient avant même de s'exécuter.
+    """
+    for parent in [RACINE] + list(RACINE.parents):
+        candidat = parent / "backend_postgres" / "schema.sql"
+        if candidat.exists():
+            return candidat
+    raise RuntimeError(
+        "backend_postgres/schema.sql introuvable — placez-le au-dessus de ce "
+        "dossier, ou définissez EPT_SCHEMA_SQL.")
+
+
+def _chemin_schema():
+    force = os.environ.get("EPT_SCHEMA_SQL")
+    return pathlib.Path(force) if force else _schema_sql()
 
 PIN_TEST = "1234"
 SEL_TEST = "sel-de-test-0001"
@@ -25,7 +45,7 @@ def dsn():
 @pytest.fixture(scope="session", autouse=True)
 def schema(dsn):
     """Applique le schéma sur une base vide, une fois pour la session."""
-    sql = (PROJET / "backend_postgres" / "schema.sql").read_text(encoding="utf-8")
+    sql = _chemin_schema().read_text(encoding="utf-8")
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         c.execute(sql)
