@@ -62,7 +62,9 @@ def creer_app():
 
     @app.post("/api")
     def api():
-        corps = request.get_json(silent=True) or {}
+        # Le site envoie `Content-Type: text/plain` (pour éviter le pre-vol CORS).
+        # Sans force=True, Flask refuse le corps et toute action devient inconnue.
+        corps = request.get_json(silent=True, force=True) or {}
         nom = str(corps.get("action") or "").strip()
         jeton = corps.get("token")
         donnees = corps.get("data") or {}
@@ -72,15 +74,21 @@ def creer_app():
 
         fonction, acces = ROUTES[nom]
 
-        conn = db.connecter()
+        # La connexion est ouverte AVANT le try : une base injoignable
+        # renvoyait une page HTML 500 au lieu d'une réponse JSON lisible.
+        try:
+            conn = db.connecter()
+        except Exception:
+            journal.exception("connexion a la base impossible")
+            return jsonify(echec("Base de donnees indisponible.", "BASE_INDISPONIBLE")), 503
+
         try:
             base = db.Base(conn)
 
             if acces == "public":
                 resultat = fonction(base, donnees)
             else:
-                from domaines.comptes import _session
-                session = _session(base, jeton)
+                session = comptes._session(base, jeton)
                 resultat = fonction(base, donnees, session, jeton)
 
             conn.commit()

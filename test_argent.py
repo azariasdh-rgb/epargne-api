@@ -75,7 +75,7 @@ def test_montant_invalide(connecte):
 
 
 def test_finalisation_credite_le_net(connecte, dsn):
-    from domaines import argent
+    import argent
     cli, jeton = connecte
     avant = solde(dsn)
     _, r = appel(cli, "initier_depot", {"montant": 10000, "cle_idempotence": "dep-cle-0004"}, jeton)
@@ -91,7 +91,7 @@ def test_finalisation_credite_le_net(connecte, dsn):
 
 
 def test_finalisation_deux_fois_ne_credite_quune(connecte, dsn):
-    from domaines import argent
+    import argent
     cli, jeton = connecte
     _, r = appel(cli, "initier_depot", {"montant": 7000, "cle_idempotence": "dep-cle-0005"}, jeton)
     ref = r["data"]["reference"]
@@ -130,7 +130,7 @@ def test_retrait_solde_insuffisant(connecte, dsn):
 
 def test_retrait_echoue_rend_exactement_le_montant(connecte, dsn):
     """Le défaut de production ne doit pas être reproduit."""
-    from domaines import argent
+    import argent
     cli, jeton = connecte
     avant = solde(dsn)
 
@@ -148,7 +148,7 @@ def test_retrait_echoue_rend_exactement_le_montant(connecte, dsn):
 
 
 def test_annulation_deux_fois_ne_rend_quune(connecte, dsn):
-    from domaines import argent
+    import argent
     cli, jeton = connecte
     avant = solde(dsn)
     _, r = appel(cli, "initier_retrait", {"montant": 800, "cle_idempotence": "ret-cle-0004"}, jeton)
@@ -165,7 +165,7 @@ def test_annulation_deux_fois_ne_rend_quune(connecte, dsn):
 
 
 def test_retrait_reussi_sort_de_caisse(connecte, dsn):
-    from domaines import argent
+    import argent
     cli, jeton = connecte
     avant = solde(dsn)
     _, r = appel(cli, "initier_retrait", {"montant": 600, "cle_idempotence": "ret-cle-0005"}, jeton)
