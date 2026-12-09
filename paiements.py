@@ -76,16 +76,41 @@ def url_base(base):
 
 
 def cle_privee(base):
+    """Clé secrète de l'environnement courant.
+
+    Cas réel : beaucoup de comptes FedaPay n'ont QU'UNE clé, la clé LIVE. Si le
+    service est malgré tout en mode TEST, il ne doit pas basculer tout seul sur
+    la clé de production (cela débiterait de vrais clients « pour tester ») :
+    il refuse, mais en disant exactement quoi corriger.
+    """
     suffixe = "TEST" if mode_test(base) else "LIVE"
     cle = _env("FEDAPAY_SECRET_KEY_" + suffixe) or _env("FEDAPAY_SECRET_KEY")
-    if not cle:
+    if cle:
+        return cle
+
+    autre = "LIVE" if suffixe == "TEST" else "TEST"
+    if _env("FEDAPAY_SECRET_KEY_" + autre):
+        if suffixe == "TEST":
+            raise Metier(
+                "CLE_MANQUANTE",
+                "Le service tourne en mode TEST, mais seule une clé LIVE est "
+                "configurée. FedaPay n'a pas d'environnement de test sur ce "
+                "compte : réglez MODE_TEST=false dans Render (ou la ligne "
+                "MODE_TEST de la table parametres) pour encaisser réellement.",
+            )
         raise Metier(
             "CLE_MANQUANTE",
-            "Clé privée FedaPay %s absente du service (variable "
-            "FEDAPAY_SECRET_KEY_%s). Aucun paiement ne peut être ouvert."
-            % (suffixe, suffixe),
+            "Le service tourne en PRODUCTION, mais la clé configurée est une "
+            "clé de TEST : FedaPay refusera tous les paiements. Renseignez "
+            "FEDAPAY_SECRET_KEY_LIVE.",
         )
-    return cle
+
+    raise Metier(
+        "CLE_MANQUANTE",
+        "Clé privée FedaPay %s absente du service (variable "
+        "FEDAPAY_SECRET_KEY_%s). Aucun paiement ne peut être ouvert."
+        % (suffixe, suffixe),
+    )
 
 
 def secret_webhook(base):
@@ -416,6 +441,10 @@ def initier_depot(base, d, session, jeton):
     if devise not in K.DEVISES_AGREGATEUR.get("FEDAPAY", []):
         raise Metier("DEVISE_NON_SUPPORTEE",
                      "La devise %s n'est pas supportée par FedaPay." % devise)
+
+    # Vérifié AVANT toute écriture : une clé absente ne doit pas laisser
+    # derrière elle une opération fantôme en INITIEE.
+    cle_privee(base)
 
     # --- idempotence : un rejeu ne doit jamais créer un second guichet -------
     existante = base.un(
@@ -814,6 +843,8 @@ def diagnostic_paiement(base, d):
     suffixe = "TEST" if test else "LIVE"
     cle = _etat_variable("FEDAPAY_SECRET_KEY_" + suffixe)
     secret = _etat_variable("FEDAPAY_WEBHOOK_SECRET_" + suffixe)
+    autre = "LIVE" if test else "TEST"
+    cle_autre = _etat_variable("FEDAPAY_SECRET_KEY_" + autre)
 
     verification = {"tentee": False}
     if cle["presente"]:
@@ -840,7 +871,12 @@ def diagnostic_paiement(base, d):
     if cle["presente"] and test and cle["debut"] == "sk_live_":
         alertes.append("MODE_TEST est actif mais la clé de test utilisée est une "
                        "clé LIVE.")
-    if not cle["presente"]:
+    if not cle["presente"] and cle_autre["presente"] and cle_autre["debut"] == "sk_live_":
+        alertes.append(
+            "Une clé LIVE est configurée, mais le service tourne en mode TEST : "
+            "il ne l'utilisera PAS (pour ne pas débiter de vrais clients). "
+            "Réglez MODE_TEST=false.")
+    elif not cle["presente"]:
         alertes.append("Aucune clé %s : l'ouverture d'un guichet échouera avec "
                        "CLE_MANQUANTE." % suffixe)
     if not secret["presente"]:
@@ -852,8 +888,10 @@ def diagnostic_paiement(base, d):
         "environnement": "TEST" if test else "PRODUCTION",
         "agregateur_actif": configuration.agregateur_actif(base),
         "api": url_base(base),
+        "cle_utilisee": suffixe.lower(),
         "cles": {
             "fedapay_cle_" + suffixe.lower(): cle,
+            "fedapay_cle_" + autre.lower(): cle_autre,
             "fedapay_secret_webhook_" + suffixe.lower(): secret,
         },
         "verification_cle": verification,

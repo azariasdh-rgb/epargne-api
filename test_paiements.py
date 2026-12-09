@@ -379,12 +379,70 @@ def test_diagnostic_ne_divulgue_aucune_cle(faux, connecte):
     assert r["data"]["verification_cle"]["resultat"] == "cle_acceptee"
 
 
-def test_diagnostic_alerte_cle_absente(faux, connecte, monkeypatch):
-    monkeypatch.delenv("FEDAPAY_SECRET_KEY_TEST")
+def test_diagnostic_signale_cle_live_ignoree_en_mode_test(faux, connecte, monkeypatch):
+    """Cas réel : une seule clé LIVE, mais le service est resté en mode TEST."""
+    monkeypatch.delenv("FEDAPAY_SECRET_KEY_TEST", raising=False)
     cli, jeton = connecte
     _, r = appel(cli, "diagnostic_paiement", {})
     assert r["data"]["cles"]["fedapay_cle_test"]["presente"] is False
-    assert any("CLE_MANQUANTE" in a or "Aucune clé" in a for a in r["data"]["alertes"])
+    assert r["data"]["cles"]["fedapay_cle_live"]["presente"] is True
+    assert any("MODE_TEST=false" in a for a in r["data"]["alertes"])
+
+
+def test_diagnostic_alerte_aucune_cle(faux, connecte, monkeypatch):
+    monkeypatch.delenv("FEDAPAY_SECRET_KEY_TEST", raising=False)
+    monkeypatch.delenv("FEDAPAY_SECRET_KEY_LIVE", raising=False)
+    cli, jeton = connecte
+    _, r = appel(cli, "diagnostic_paiement", {})
+    assert r["data"]["cles"]["fedapay_cle_test"]["presente"] is False
+    assert any("Aucune clé" in a for a in r["data"]["alertes"])
+    assert r["data"]["verification_cle"]["tentee"] is False
+
+
+def test_une_seule_cle_live_suffit_en_production(faux, connecte, dsn, monkeypatch):
+    """Cas réel : FedaPay n'a délivré qu'une clé LIVE, aucune clé de test."""
+    monkeypatch.delenv("FEDAPAY_SECRET_KEY_TEST", raising=False)
+    cli, jeton = connecte
+    with psycopg.connect(dsn) as cn:
+        cn.execute("INSERT INTO parametres (cle, valeur, type) "
+                   "VALUES ('MODE_TEST', 'false', 'booleen')")
+        cn.commit()
+
+    _, r = depot(cli, jeton, cle="PAY-live-seule-0001")
+    assert r["ok"] is True, r
+    assert r["data"]["payment_url"].startswith("https://process.fedapay.com/")
+    assert r["data"]["mode"] == "PRODUCTION"
+    # La clé envoyée à FedaPay doit être la LIVE, pas une clé vide.
+    assert faux.creations[0]["entetes"]["Authorization"] == "Bearer " + CLE_LIVE
+
+
+def test_cle_live_ne_sert_jamais_en_mode_test(faux, connecte, dsn, monkeypatch):
+    """Jamais de repli silencieux sur la clé de production « pour tester »."""
+    monkeypatch.delenv("FEDAPAY_SECRET_KEY_TEST", raising=False)
+    cli, jeton = connecte
+    _, r = depot(cli, jeton, cle="PAY-live-refusee-0001")
+
+    assert r["ok"] is False
+    assert r["error"]["code"] == "CLE_MANQUANTE"
+    assert "MODE_TEST=false" in r["error"]["message"]
+    assert faux.appels == [], "aucun appel réseau avec la mauvaise clé"
+    assert operations(dsn) == [], "aucune opération fantôme ne doit rester"
+
+
+def test_diagnostic_dit_quelle_cle_est_utilisee(faux, connecte, dsn, monkeypatch):
+    monkeypatch.delenv("FEDAPAY_SECRET_KEY_TEST", raising=False)
+    cli, jeton = connecte
+    with psycopg.connect(dsn) as cn:
+        cn.execute("INSERT INTO parametres (cle, valeur, type) "
+                   "VALUES ('MODE_TEST', 'false', 'booleen')")
+        cn.commit()
+
+    _, r = appel(cli, "diagnostic_paiement", {})
+    d = r["data"]
+    assert d["cle_utilisee"] == "live"
+    assert d["cles"]["fedapay_cle_live"]["debut"] == "sk_live_"
+    assert d["cles"]["fedapay_cle_test"]["presente"] is False
+    assert d["verification_cle"]["resultat"] == "cle_acceptee"
 
 
 def test_diagnostic_alerte_cle_de_test_en_live(faux, connecte, dsn, monkeypatch):
