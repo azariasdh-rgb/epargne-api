@@ -293,3 +293,47 @@ def tableau_de_bord(base, d, session, jeton):
     data["profil"] = {"utilisateur": utilisateur, "eligibilite": data["eligibilite"]}
 
     return succes(data, "Tableau de bord.")
+
+
+@action("mon_releve")
+def mon_releve(base, d, session, jeton):
+    """Historique paginé des opérations réussies, sans impact sur les soldes."""
+    d = d or {}
+    try:
+        limite = min(200, max(1, int(d.get("limite") or 50)))
+        offset = max(0, int(d.get("offset") or 0))
+    except (TypeError, ValueError):
+        raise Metier("REQUETE_INVALIDE", "Pagination invalide.")
+
+    user_id = session["ancien_user_id"]
+    total_ligne = base.un(
+        """SELECT count(*) AS total FROM transactions_historiques
+            WHERE ancien_user_id = %s AND statut_source = 'REUSSIE'""",
+        (user_id,),
+    )
+    lignes = base.tous(
+        """SELECT source_tx_id, date_creation, type, sens, montant,
+                  libelle, reference_interne
+             FROM transactions_historiques
+            WHERE ancien_user_id = %s AND statut_source = 'REUSSIE'
+            ORDER BY date_creation DESC NULLS LAST, source_tx_id DESC
+            LIMIT %s OFFSET %s""",
+        (user_id, limite, offset),
+    )
+    total = int((total_ligne or {}).get("total") or 0)
+    return succes({
+        "transactions": [{
+            "tx_id": l["source_tx_id"],
+            "date": l["date_creation"].isoformat() if l["date_creation"] else "",
+            "type": l["type"] or "",
+            "sens": l["sens"] or "",
+            "montant": _f(l["montant"]),
+            "statut": "REUSSIE",
+            "libelle": l["libelle"] or "",
+            "reference": l["reference_interne"] or "",
+        } for l in lignes],
+        "total": total,
+        "limite": limite,
+        "offset": offset,
+        "reste": max(0, total - offset - len(lignes)),
+    })
